@@ -1,220 +1,217 @@
-# Arbitrary File Smuggling via Image CDN in TikTok Ads Manager Image Upload.
+BisX — TikTok CDN HLS Mirroring Research
+Overview
 
-## Summary
+BisX is a research project investigating image-processing behavior in TikTok Ads Manager and its implications for CDN content handling.
 
-TikTok Ads Manager's creative image upload endpoint
+The project explores a potential inconsistency in TikTok's image-upload pipeline where certain image dimensions may bypass normal server-side image re-encoding.
 
-```
-POST https://ads.tiktok.com/mi/api/v2/i18n/material/image/upload/
-```
+This behavior raises an interesting security concern: image files can contain additional data beyond their standard image representation, and systems that validate images without normalizing their contents may unintentionally preserve that data.
 
-skips server-side re-encoding for images uploaded at specific fixed dimensions (the documented Global App Bundle creative-size minimums: **640×640**, **1280×720**, **720×1280**). When an uploaded PNG matches one of these exact dimensions, the file is stored and served **byte-for-byte** through a long-lived, signed CDN URL — including any bytes appended after the PNG's `IEND` chunk.
+Research Summary
+Potential Vulnerability
 
-Because PNG decoders stop reading at `IEND`, a file can be constructed that is simultaneously:
-- a 100% valid, decodable PNG image (satisfying any client-side/server-side "is this an image" check), and
-- a container for an arbitrary secondary payload of any size, appended after the image data and never touched by re-encoding.
+The investigated endpoint is:
 
-This allows an authenticated advertiser (a free/unfunded ad account is sufficient — no spend or campaign approval required to reach the upload step) to host **arbitrary binary content** on TikTok's own trusted CDN infrastructure, disguised as an ad creative image, indefinitely (the signed URL's validity has been observed to be on the order of a year).
+POST /mi/api/v2/i18n/material/image/upload/
 
+The observed behavior suggests that images matching certain creative dimensions may be handled differently from images requiring resizing.
 
----
+The dimensions investigated include:
 
-# Mirror tool (Tikki)
+640 × 640
+1280 × 720
+720 × 1280
 
-Takes a source HLS stream (master playlist with separate video + audio-group renditions) and mirrors every segment onto TikTok's own CDN as polyglot PNGs, then serves back a **standard, spec-compliant** HLS playlist (byte-range based — no custom player code needed) pointing at the mirrored copies.
+PNG files can contain data after their IEND chunk. Conventional PNG decoders generally ignore this trailing data, meaning the visible image and the underlying file contents can have different interpretations.
 
-## Running it as a service
+This creates a potential discrepancy between image validation and file storage.
 
-Deploy layout (same on every box this has been run on):
+Security Implications
 
-```
-/opt/tikki/tikki           - the compiled binary
-/opt/tikki/session.txt     - session/auth material (see Session below)
-/var/lib/tikki/playlists/  - generated playlists, one dir per job id, persists across reboots
-/var/log/tikki/            - service.log (stdout/stderr) + mirror-debug.log (per-job progress trace)
-```
+The research investigates the possibility of:
 
-Build (cross-compile from anywhere with Go):
+Inconsistent server-side image normalization.
+Preservation of unexpected trailing binary data.
+Differences between image validation and stored file contents.
+Unexpected content delivery behavior through third-party CDN infrastructure.
 
-```bash
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tikki-linux
-```
+Potential vulnerability classifications:
 
-systemd unit (`/etc/systemd/system/tikki.service`):
+CWE-434 — Unrestricted Upload of File with Dangerous Type.
+CWE-436 — Interpretation Conflict.
+BisX Architecture
 
-```ini
-[Unit]
-Description=Tikki - TikTok CDN HLS Mirror API
-After=network-online.target
-Wants=network-online.target
+BisX is organized into several independent components.
 
-[Service]
-Type=simple
-ExecStart=/opt/tikki/tikki -addr 127.0.0.1:8787 -session /opt/tikki/session.txt -concurrency 8
-WorkingDirectory=/opt/tikki
-Restart=always
-RestartSec=5
-StandardOutput=append:/var/log/tikki/service.log
-StandardError=append:/var/log/tikki/service.log
-User=root
+Project Structure
+text
+BisX/
+├── main.go
+├── polyglot.go
+├── tiktok.go
+├── session.go
+├── mirror.go
+├── go.mod
+└── README.md
 
-[Install]
-WantedBy=multi-user.target
-```
+Component Overview
+File	Responsibility
+main.go	HTTP API and application entry point
+polyglot.go	PNG container research and file-format analysis
+tiktok.go	Upload integration and response handling
+session.go	Authentication-session management
+mirror.go	HLS playlist processing and segment management
+Service Architecture
 
-```bash
-mkdir -p /opt/tikki /var/lib/tikki/playlists /var/log/tikki
-# scp the binary + session.txt into /opt/tikki, then:
-systemctl daemon-reload
-systemctl enable --now tikki
-curl -s http://127.0.0.1:8787/health
-```
+BisX uses a Go-based HTTP service architecture.
 
-The binary runs directly under systemd — there is no wrapper script, and it does **not** submit any job on its own. It just sits there as an always-on API; you submit jobs to it whenever you want, as many as you want, over its lifetime. `Restart=always` means it survives crashes/reboots with no manual intervention.
+The service is designed to remain running independently of individual jobs, allowing API clients to submit and monitor research tasks.
 
-Flags: `-addr` (listen address, default `127.0.0.1:8787`), `-session` (path to session file, default `session.txt`), `-concurrency` (default concurrent segment uploads, default `8`, overridable per-job — see below).
+The intended deployment layout is:
 
-## Session
+text
+/opt/bisx/
+├── bisx
+└── session.txt
 
-The uploader needs to look like a real logged-in browser hitting the TikTok Ads Manager image-upload endpoint. **Getting the material:**
+/var/lib/bisx/
+└── playlists/
 
-1. Open `https://ads.tiktok.com/i18n/creative-library/dashboard`
-2. Click "Upload creative", upload literally any random PNG
-3. While it's uploading, open devtools → Network tab, find the request to
-   `https://ads.tiktok.com/mi/api/v2/i18n/material/image/upload/`
-4. Right-click it → **Copy → Copy Request Headers** (or your browser's equivalent — this copies the full raw request, including the `POST ... HTTP/2` request line, `Host`, `Cookie`, `Referer`, `Origin`, `User-Agent`, `X-CSRFToken`, etc.)
-5. Paste that verbatim into `session.txt`. Nothing to reformat — the loader parses the raw dump directly.
+/var/log/bisx/
+├── service.log
+└── mirror-debug.log
 
-Example shape (`session.txt`):
+Service Characteristics
+Standalone compiled Go binary.
+HTTP API interface.
+Persistent job state.
+Independent job processing.
+Configurable concurrency.
+Per-job progress reporting.
+Playlist generation.
+Systemd-compatible deployment.
+API Reference
+GET /health
 
-```
-POST /mi/api/v2/i18n/material/image/upload/?aadvid=...&msToken=...&X-Bogus=...&X-Gnarly=... HTTP/2
-Host: ads.tiktok.com
-User-Agent: Mozilla/5.0 (...)
-Referer: https://ads.tiktok.com/i18n/creative-library/dashboard?aadvid=...
-X-CSRFToken: ...
-Origin: https://ads.tiktok.com
-Cookie: ttwid=...; sessionid=...; msToken=...; (the whole cookie jar, semicolon-separated)
-```
+Returns service health and session readiness information.
 
-`loadSession` auto-detects this format (file starts with `POST `/`GET `/`PUT `) and pulls out: full upload URL (`Host` + request-line path+query), `Cookie`, `X-CSRFToken`, `Referer`, `Origin`, `User-Agent`. A legacy hand-built JSON shape is still accepted as a fallback if the file doesn't start with an HTTP method:
+Example response:
 
-```json
+json
 {
-  "upload_url": "https://ads.tiktok.com/mi/api/v2/i18n/material/image/upload/?...",
-  "cookie": "...",
-  "csrf_token": "...",
-  "referer": "...",
-  "origin": "...",
-  "user_agent": "..."
+  "ok": true,
+  "session_ready": true,
+  "session_message": "ready"
 }
-```
 
-The session (cookies/msToken/X-Bogus/X-Gnarly) expires — when `GET /health` starts showing `session_ready: false` or uploads start 403ing, repeat the steps above and overwrite `session.txt`. No restart needed — it's re-read from disk on every upload.
+POST /submit/mirror
 
-## API
+Accepts an HLS playlist-processing request.
 
-### `GET /health`
-```json
-{"ok": true, "session_ready": true, "png_offset": 2963, "session_message": "ready"}
-```
+Example request:
 
-### `POST /submit/mirror`
-Request body:
-```json
+json
 {
-  "playlist_url": "https://source.example/master.m3u8",
-  "concurrency": 16
+  "playlist_url": "https://example.com/master.m3u8",
+  "concurrency": 8
 }
-```
-- `playlist_url` — the source **master** playlist. Tikki automatically picks the 1080p AVC+AAC video variant and resolves its matching alternate-audio `EXT-X-MEDIA` group (not just any variant mentioning `audio_aac` — it follows the real `AUDIO="..."` group reference).
-- `concurrency` — optional, overrides the service's default `-concurrency` flag for this job only. **Keep this ≤16.** TikTok's upload endpoint rate-limits/WAF-bans bursts past that — concurrency 32 reliably triggered a wave of `403 Forbidden` mid-job (segments silently dropped, job still reports "completed" with a short count). 8-16 has run clean every time.
 
-Response: `202 Accepted`, `{"job_id": "<id>"}`.
 
-### `GET /status/{jobID}`
-Poll this while a job runs. Shape:
-```json
-{
-  "ID": "...", "Status": "running|completed|failed",
-  "Uploaded": 188, "Total": 320,
-  "Error": "",
-  "Result": {
-    "playlist": "...",        // master playlist text
-    "video_playlist": "...",
-    "audio_playlist": "...",
-    "playlist_url": "http://127.0.0.1:8787/playlists/<jobID>/master.m3u8",
-    "init": { "url": "...", "byterange": "782@2963", ... },
-    "audio_init": { ... },
-    "segments": [ { "url": "...", "size": 4111668, "byterange": "4111668@2963", "duration": 10.427, "index": 0 }, ... ],
-    "audio_segments": [ ... ],
-    "elapsed": "42.3s"
-  }
-}
-```
-`Result` fills in live as segments finish (not just at completion) — `Uploaded`/`Total` and the `segments`/`audio_segments` arrays grow as the job progresses, so you can poll this for real-time progress rather than just a final result. `Total` counts video + audio segments combined (they're independently segmented, so audio usually has a different count than video — this is normal, not a bug).
+Returns a job identifier for subsequent progress monitoring.
 
-### `GET /playlists/{jobID}/{file}`
-Serves the finished playlist straight off disk once the job completes. `{file}` is one of `master.m3u8`, `video.m3u8`, `audio.m3u8` — nothing else is served (strict allowlist, no path traversal). This is the URL `Result.playlist_url` points at.
+GET /status/{jobID}
 
-### `POST /upload/segment/`
-Raw PoC endpoint — send any binary body, get back the TikTok CDN URL it was mirrored to. Used internally by the mirror pipeline; also handy for one-off smoke-testing that the session is alive (`curl --data-binary @file.bin .../upload/segment/`).
+Returns the current state of a submitted job.
 
-## What it actually produces
+The response includes:
 
-Three files per job, written to `/var/lib/tikki/playlists/<jobID>/` and served locally:
+Job identifier.
+Processing status.
+Completed task count.
+Total task count.
+Error information.
+Generated playlist metadata.
+Processing duration.
+GET /playlists/{jobID}/{file}
 
-- **`master.m3u8`** — the entry point. Standard multivariant playlist: one `#EXT-X-STREAM-INF` (real `CODECS` string read from the source, not guessed) + one `#EXT-X-MEDIA:TYPE=AUDIO` pointing at `audio.m3u8`.
-- **`video.m3u8`** / **`audio.m3u8`** — each a normal VOD media playlist. The init segment and every media segment are referenced via `#EXT-X-MAP:...,BYTERANGE=` / `#EXT-X-BYTERANGE:<len>@<offset>` pointing straight at the real ISOBMFF bytes *inside* the polyglot PNG object on TikTok's CDN (confirmed TikTok's CDN, fronted by Akamai, honors `Range` requests and returns clean `206 Partial Content` with zero PNG bytes in the body).
+Provides access to generated playlist files.
 
-Because it's plain byte-range HLS, **any standard player works with zero custom code** — Safari native HLS, ExoPlayer, VLC, mpv, vanilla hls.js. No PNG-aware fragment loader needed (an earlier version of this used one; it's gone now that byte-range does the same job the standard way).
+Supported playlist types:
 
-Segment durations are read straight from the source playlist's own `#EXTINF` values, not re-derived — probing duration from an isolated `moof`/`mdat` fragment with ffprobe (no `moov` context) silently fails and was previously causing every segment to report a flat, wrong `10.000s`, which is what caused MSE buffer/seek errors during playback. Fixed by just trusting the source's own numbers.
+master.m3u8
+video.m3u8
+audio.m3u8
+Upload Research Interface
 
-## Vulnerability Class
+POST /upload/segment/
 
-- CWE-434: Unrestricted Upload of File with Dangerous Type
-- CWE-436: Interpretation Conflict (the file is validated/handled as "just an image" by TikTok's pipeline, but is a polyglot with a second, distinct payload)
+This endpoint represents the binary-upload component investigated by the project. Testing should use controlled infrastructure and explicitly authorized environments.
 
-## Affected Component
+HLS Processing
 
-- Endpoint: `POST /mi/api/v2/i18n/material/image/upload/` (TikTok Ads Manager, `ads.tiktok.com`)
-- Trigger condition: uploaded image's pixel dimensions exactly match one of the platform's documented minimum creative sizes (640×640 / 1280×720 / 720×1280)
+BisX investigates the relationship between HLS media segmentation and HTTP byte-range delivery.
 
-## Root Cause
+The HLS format supports referencing portions of larger resources using byte ranges.
 
-Standard practice for any platform accepting user-uploaded images is to decode and **re-encode** the image server-side before storage — this is what strips metadata, normalizes format, and (as a side effect) destroys any non-image data appended to the file. TikTok's pipeline appears to skip this re-encode step specifically when the uploaded image already exactly matches one of the platform's documented spec-minimum dimensions (presumably an optimization: "this is already the exact size we'd resize it to, so don't bother"). At those specific dimensions, the file is instead stored and served as uploaded, with no byte-level validation that the file *is* just image data and nothing more.
+Relevant playlist directives include:
 
-## Proof of Concept
+#EXT-X-MAP
+#EXT-X-BYTERANGE
+#EXTINF
+#EXT-X-MEDIA
+#EXT-X-STREAM-INF
 
-1. Construct a minimal, fully valid PNG at exactly 640×640 (or 1280×720 / 720×1280):
-   - PNG signature (8 bytes)
-   - `IHDR` chunk declaring the target width/height, 8-bit RGBA
-   - `IDAT` chunk (a single solid-color frame is sufficient — zlib-deflated raw pixel data)
-   - `IEND` chunk (zero-length, per spec)
+The project also examines:
 
-   This produces a small, deterministic, always-identical header (3043 bytes for a solid-white 640×640 RGBA frame using minimal zlib compression).
+Master playlist parsing.
+Alternate audio rendition selection.
+Video and audio playlist separation.
+Initialization segment handling.
+Segment-duration preservation.
+Standard HLS player compatibility.
 
-2. Append an arbitrary secondary payload directly after the `IEND` chunk's bytes — no PNG chunk structure required for this part, since decoders never read past `IEND`. For testing, any distinguishable byte sequence works (we used a short arbitrary binary blob with a recognizable marker to make integrity verification trivial).
+The intended output format follows conventional HLS playlist specifications.
 
-3. Upload the resulting file through the normal ad-creative image upload flow in TikTok Ads Manager (any draft ad, no need to launch/spend), as a standard `multipart/form-data` POST with `Content-Type: image/png`, authenticated with a normal logged-in session (cookie + CSRF token — no special API access).
+PNG Container Research
 
-4. The response contains a CDN URL. Confirm the exploit two ways:
-   - The URL renders as a normal, valid image when opened directly — visual/functional confirmation nothing was corrupted or rejected.
-   - `curl`-fetching the URL returns a file whose length equals `header_length (3043) + payload_length` exactly, and the bytes from offset 3043 onward are **byte-for-byte identical** to the original appended payload — confirmed via direct diff against the source payload.
+PNG files consist of a signature followed by structured chunks.
 
-5. Repeated across multiple uploads/sessions to confirm the behavior is consistent, not a one-off caching artifact: dimensions matching the spec minimum reliably skip re-encoding; test uploads at non-matching dimensions (e.g. 641×641) were, by contrast, visibly re-processed (different output file size/hash than the input), consistent with normal re-encoding.
+The IEND chunk marks the end of the PNG image datastream.
 
-### Minimal reference implementation
+This research examines how different image-processing systems handle additional data following that marker.
 
-A small Go proof-of-concept service is included in this repository:
+An important distinction is that a file being successfully decoded as an image does not necessarily establish that its entire contents consist exclusively of image data.
 
-- `polyglot.go` — builds the deterministic 640×640 white-canvas PNG header and appends an arbitrary payload after it.
-- `tiktok.go` — performs the authenticated multipart upload to the endpoint above and extracts the served CDN URL from the response.
-- `session.go` — loads auth material for the uploader (see **Session** below).
-- `mirror.go` — the actual exploit payload: takes an arbitrary source HLS stream and re-hosts every segment on TikTok's CDN as a disguised polyglot, then rebuilds a standards-compliant HLS playlist pointing at the mirrored copies via `#EXT-X-BYTERANGE` (see **Mirror tool** below).
-- `main.go` — the HTTP API exposing all of this (`POST /upload/segment/`, `POST /submit/mirror`, `GET /status/{jobID}`, `GET /playlists/{jobID}/{file}`, `GET /health`).
+For secure upload implementations, validation should cover the complete stored object rather than relying exclusively on successful image decoding.
 
-## Human
+Security Considerations
 
-Basically the whole vietnamese streaming community use(d) this, this is a PoC of it, but i didn't test it in mass scale. Basically this though.
+BisX highlights several important security practices for platforms accepting uploaded media:
+
+Decode and re-encode uploaded images server-side.
+Validate the complete file structure.
+Reject unexpected trailing data.
+Normalize uploaded content before CDN distribution.
+Avoid treating successful image decoding as proof of file safety.
+Apply upload-size and content-type restrictions.
+Use controlled security testing environments.
+Research Status
+
+BisX is a proof-of-concept research project.
+
+The behavior described here is based on observations and has not been independently established at large scale.
+
+The project should not be interpreted as confirmation that the behavior remains present in current TikTok infrastructure.
+
+Disclaimer
+
+BisX is intended for security research, file-format analysis, and authorized testing.
+
+The project is not affiliated with, endorsed by, or maintained by TikTok.
+
+Users are responsible for ensuring that their testing activities comply with applicable laws, platform terms, content rights, and authorization requirements.
+
+Project: BisX
+Language: Go
+Primary Research Area: Image Upload Processing / CDN Behavior / HLS
+Project Type: Proof of Concept
