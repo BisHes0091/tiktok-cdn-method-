@@ -1,50 +1,63 @@
-BisX — TikTok CDN HLS Mirroring Research
-Overview
+# BisX
+## TikTok CDN HLS Mirroring & Image Processing Security Research
 
-BisX is a research project investigating image-processing behavior in TikTok Ads Manager and its implications for CDN content handling.
+**Language:** Go (Golang)  
+**Project Type:** Security Research / Proof of Concept  
+**Research Areas:** Image Processing, File Format Validation, CDN Behavior, HLS  
+**Status:** Experimental Research
 
-The project explores a potential inconsistency in TikTok's image-upload pipeline where certain image dimensions may bypass normal server-side image re-encoding.
+## Overview
 
-This behavior raises an interesting security concern: image files can contain additional data beyond their standard image representation, and systems that validate images without normalizing their contents may unintentionally preserve that data.
+BisX is an independent security research project investigating image-processing behavior in TikTok Ads Manager and its potential implications for CDN content delivery.
 
-Research Summary
-Potential Vulnerability
+The research focuses on image upload validation, server-side normalization, PNG container structure, trailing binary data, and the consistency of stored and delivered media representations.
 
-The investigated endpoint is:
+The central research question is:
 
-POST /mi/api/v2/i18n/material/image/upload/
+**Does the upload pipeline consistently normalize the complete contents of an image file?**
 
-The observed behavior suggests that images matching certain creative dimensions may be handled differently from images requiring resizing.
+## Research Objectives
 
-The dimensions investigated include:
+- Investigate image upload validation and server-side normalization.
+- Analyze PNG container structures and trailing data.
+- Compare decoded image content with stored binary representations.
+- Examine CDN content delivery behavior.
+- Investigate HLS playlist processing and media-segment management.
 
-640 × 640
-1280 × 720
-720 × 1280
+## Potential Security Concern
 
-PNG files can contain data after their IEND chunk. Conventional PNG decoders generally ignore this trailing data, meaning the visible image and the underlying file contents can have different interpretations.
+### Investigated Upload Endpoint
 
-This creates a potential discrepancy between image validation and file storage.
+`POST /mi/api/v2/i18n/material/image/upload/`
 
-Security Implications
+The research investigates whether image-processing behavior differs depending on uploaded creative dimensions.
 
-The research investigates the possibility of:
+Dimensions under investigation:
 
-Inconsistent server-side image normalization.
-Preservation of unexpected trailing binary data.
-Differences between image validation and stored file contents.
-Unexpected content delivery behavior through third-party CDN infrastructure.
+| Width | Height |
+|---:|---:|
+| 640 | 640 |
+| 1280 | 720 |
+| 720 | 1280 |
 
-Potential vulnerability classifications:
+A potential concern is that dimension-compatible images may follow a different processing path from images requiring resizing.
 
-CWE-434 — Unrestricted Upload of File with Dangerous Type.
-CWE-436 — Interpretation Conflict.
-BisX Architecture
+If complete-file normalization is inconsistent, unexpected binary content could potentially survive processing.
 
-BisX is organized into several independent components.
+This behavior has not been established as a confirmed vulnerability.
 
-Project Structure
-text
+## Potential CWE Classifications
+
+| CWE | Description |
+|---|---|
+| CWE-434 | Unrestricted Upload of File with Dangerous Type |
+| CWE-436 | Interpretation Conflict |
+
+These are potential classifications, not confirmed findings.
+
+## Architecture
+
+```text
 BisX/
 ├── main.go
 ├── polyglot.go
@@ -53,23 +66,20 @@ BisX/
 ├── mirror.go
 ├── go.mod
 └── README.md
+```
 
-Component Overview
-File	Responsibility
-main.go	HTTP API and application entry point
-polyglot.go	PNG container research and file-format analysis
-tiktok.go	Upload integration and response handling
-session.go	Authentication-session management
-mirror.go	HLS playlist processing and segment management
-Service Architecture
+| File | Responsibility |
+|---|---|
+| main.go | HTTP API and application entry point |
+| polyglot.go | PNG container analysis |
+| tiktok.go | Authorized upload integration |
+| session.go | Authentication-session management |
+| mirror.go | HLS playlist processing |
+| go.mod | Go dependencies |
 
-BisX uses a Go-based HTTP service architecture.
+## Deployment Structure
 
-The service is designed to remain running independently of individual jobs, allowing API clients to submit and monitor research tasks.
-
-The intended deployment layout is:
-
-text
+```text
 /opt/bisx/
 ├── bisx
 └── session.txt
@@ -80,138 +90,203 @@ text
 /var/log/bisx/
 ├── service.log
 └── mirror-debug.log
+```
 
-Service Characteristics
-Standalone compiled Go binary.
-HTTP API interface.
-Persistent job state.
-Independent job processing.
-Configurable concurrency.
-Per-job progress reporting.
-Playlist generation.
-Systemd-compatible deployment.
-API Reference
-GET /health
+## Service Characteristics
 
-Returns service health and session readiness information.
+- Standalone compiled Go executable.
+- HTTP API interface.
+- Persistent background service.
+- Independent job execution.
+- Configurable concurrency.
+- Per-job progress reporting.
+- Playlist generation.
+- Structured error reporting.
+- Systemd-compatible deployment.
+
+## HTTP API
+
+### Health Check
+
+`GET /health`
 
 Example response:
 
-json
+```json
 {
   "ok": true,
   "session_ready": true,
   "session_message": "ready"
 }
+```
 
-POST /submit/mirror
+### Submit Mirror Job
 
-Accepts an HLS playlist-processing request.
+`POST /submit/mirror`
 
 Example request:
 
-json
+```json
 {
   "playlist_url": "https://example.com/master.m3u8",
   "concurrency": 8
 }
+```
 
+Example response:
 
-Returns a job identifier for subsequent progress monitoring.
+```json
+{
+  "ok": true,
+  "job_id": "job_123456",
+  "status": "queued"
+}
+```
 
-GET /status/{jobID}
+### Job Status
 
-Returns the current state of a submitted job.
+`GET /status/{jobID}`
 
-The response includes:
+Provides:
 
-Job identifier.
-Processing status.
-Completed task count.
-Total task count.
-Error information.
-Generated playlist metadata.
-Processing duration.
-GET /playlists/{jobID}/{file}
+- Job identifier.
+- Processing status.
+- Completed task count.
+- Total task count.
+- Error information.
+- Generated playlist metadata.
+- Processing duration.
 
-Provides access to generated playlist files.
+### Playlist Access
 
-Supported playlist types:
+`GET /playlists/{jobID}/{file}`
 
+Supported output files:
+
+```text
 master.m3u8
 video.m3u8
 audio.m3u8
-Upload Research Interface
+```
 
-POST /upload/segment/
+### Upload Research Interface
 
-This endpoint represents the binary-upload component investigated by the project. Testing should use controlled infrastructure and explicitly authorized environments.
+`POST /upload/segment/`
 
-HLS Processing
+Represents the binary-upload research interface for controlled, explicitly authorized testing.
 
-BisX investigates the relationship between HLS media segmentation and HTTP byte-range delivery.
+## HLS Processing
 
-The HLS format supports referencing portions of larger resources using byte ranges.
+BisX investigates HLS playlist structures and media-segment handling.
 
-Relevant playlist directives include:
+Supported directives under investigation:
 
-#EXT-X-MAP
-#EXT-X-BYTERANGE
-#EXTINF
-#EXT-X-MEDIA
-#EXT-X-STREAM-INF
+- `#EXT-X-MAP`
+- `#EXT-X-BYTERANGE`
+- `#EXTINF`
+- `#EXT-X-MEDIA`
+- `#EXT-X-STREAM-INF`
 
-The project also examines:
+Research areas:
 
-Master playlist parsing.
-Alternate audio rendition selection.
-Video and audio playlist separation.
-Initialization segment handling.
-Segment-duration preservation.
-Standard HLS player compatibility.
+- Master playlist parsing.
+- Video rendition identification.
+- Alternate audio rendition handling.
+- Initialization segment metadata.
+- Segment-duration preservation.
+- Byte-range metadata handling.
+- Playlist consistency.
+- Standard HLS player compatibility.
 
-The intended output format follows conventional HLS playlist specifications.
-
-PNG Container Research
+## PNG Container Research
 
 PNG files consist of a signature followed by structured chunks.
 
-The IEND chunk marks the end of the PNG image datastream.
+The `IEND` chunk marks the end of the PNG image datastream.
 
-This research examines how different image-processing systems handle additional data following that marker.
+Successful image decoding does not necessarily establish that the entire file contains exclusively valid image data.
 
-An important distinction is that a file being successfully decoded as an image does not necessarily establish that its entire contents consist exclusively of image data.
+BisX investigates:
 
-For secure upload implementations, validation should cover the complete stored object rather than relying exclusively on successful image decoding.
+- Complete-file validation.
+- Unexpected trailing data.
+- Image re-encoding behavior.
+- Stored object integrity.
+- Differences between submitted and delivered representations.
 
-Security Considerations
+## Security Considerations
 
-BisX highlights several important security practices for platforms accepting uploaded media:
+### Image Processing
 
-Decode and re-encode uploaded images server-side.
-Validate the complete file structure.
-Reject unexpected trailing data.
-Normalize uploaded content before CDN distribution.
-Avoid treating successful image decoding as proof of file safety.
-Apply upload-size and content-type restrictions.
-Use controlled security testing environments.
-Research Status
+- Decode and re-encode uploaded images server-side.
+- Validate complete file structures.
+- Reject unexpected trailing content.
+- Apply strict file-size restrictions.
+- Validate actual content rather than trusting extensions.
+- Normalize images before CDN distribution.
 
-BisX is a proof-of-concept research project.
+### CDN Delivery
 
-The behavior described here is based on observations and has not been independently established at large scale.
+- Verify stored object integrity.
+- Apply appropriate content types.
+- Avoid unintended content interpretation.
+- Compare upload and delivery representations.
 
-The project should not be interpreted as confirmation that the behavior remains present in current TikTok infrastructure.
+### HLS Processing
 
-Disclaimer
+- Validate playlist references.
+- Restrict access to authorized resources.
+- Prevent path traversal.
+- Enforce processing limits.
+- Handle malformed playlists safely.
+- Apply network timeouts and resource limits.
 
-BisX is intended for security research, file-format analysis, and authorized testing.
+### Service Security
+
+- Protect authentication-session material.
+- Restrict sensitive API operations.
+- Avoid exposing credentials in logs.
+- Implement job ownership and access controls.
+- Validate externally supplied URLs.
+- Prevent unintended internal network access.
+
+## Research Status
+
+BisX is an experimental proof-of-concept project.
+
+The described behavior represents research observations and hypotheses, not independently verified findings about current TikTok infrastructure.
+
+Different upload paths may use different processing implementations, and CDN behavior may vary depending on storage and delivery configuration.
+
+No security impact should be considered confirmed without reproducible evidence.
+
+## Responsible Research
+
+BisX is intended for:
+
+- File-format security research.
+- Image-processing pipeline analysis.
+- Authorized upload testing.
+- CDN behavior research.
+- HLS compatibility investigation.
+- Defensive security engineering.
 
 The project is not affiliated with, endorsed by, or maintained by TikTok.
 
-Users are responsible for ensuring that their testing activities comply with applicable laws, platform terms, content rights, and authorization requirements.
+All third-party testing must be explicitly authorized and comply with applicable laws and platform policies.
 
-Project: BisX
-Language: Go
-Primary Research Area: Image Upload Processing / CDN Behavior / HLS
-Project Type: Proof of Concept
+## Conclusion
+
+BisX explores the intersection of image-processing pipelines, binary file validation, CDN content delivery, and HLS media infrastructure.
+
+Its central research question concerns the consistency of media normalization across upload, storage, and delivery stages.
+
+**A successfully decoded image is not necessarily a completely validated file.**
+
+Reliable media-upload systems should validate complete inputs, normalize content server-side, and verify the representation ultimately stored and distributed.
+
+---
+
+**BisX — Image Processing, CDN Behavior & HLS Security Research**
+
+*Independent research project. Experimental implementation. Authorized testing only.*
